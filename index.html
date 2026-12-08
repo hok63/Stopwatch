@@ -168,10 +168,58 @@
         font-size: 13px; line-height: 1.6; text-align: center; color: var(--ink-2);
       }
       .pip-msg[hidden] { display: none; }
+      /* The video must be a real, visible element: iPad Safari/Chrome
+         refuse PiP for a display:none or near-invisible video. It shows
+         as an inline preview first; the second PiP tap floats it. */
       .pip-video {
-        position: fixed; left: 0; bottom: 0;
-        width: 4px; height: 4px; opacity: 0.01;
-        pointer-events: none; z-index: -1;
+        display: none;
+        width: min(320px, 84vw);
+        aspect-ratio: 16 / 9;
+        height: auto;
+        margin: 16px auto 0;
+        border-radius: 14px;
+        background: #000;
+      }
+      .pip-video.show { display: block; }
+
+      /* In-page floating mini timer: fallback when system PiP is blocked */
+      .mini-float {
+        position: fixed;
+        right: 14px;
+        bottom: calc(14px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 8px 10px 16px;
+        border-radius: 999px;
+        background: var(--ink);
+        color: var(--bg);
+        box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+      }
+      .mini-float[hidden] { display: none; }
+      .mini-float .mf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); flex: none; }
+      .mini-float.running .mf-dot { background: var(--green); animation: pulse 1.2s ease-in-out infinite; }
+      .mini-float.paused .mf-dot { background: var(--amber); }
+      .mini-float .mf-time {
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      .mini-float .mf-time .cs { font-size: 0.6em; opacity: 0.65; }
+      .mini-float .mf-close {
+        width: 34px; height: 34px; min-height: 34px;
+        border: none; border-radius: 50%;
+        background: transparent; color: inherit;
+        display: inline-flex; align-items: center; justify-content: center;
+        padding: 0; flex: none;
+      }
+      .mini-float .mf-close svg { width: 16px; height: 16px; }
+      .mini-float .mf-close:active { transform: scale(0.9); }
+      @media (prefers-reduced-motion: reduce) {
+        .mini-float.running .mf-dot { animation: none; }
       }
       .pip-canvas { position: fixed; left: -9999px; top: 0; width: 640px; height: 360px; pointer-events: none; }
 
@@ -329,7 +377,15 @@
       </div>
       <p class="pip-msg" id="pipMsg" aria-live="polite" hidden></p>
       <canvas class="pip-canvas" id="pipCanvas" width="640" height="360" aria-hidden="true"></canvas>
-      <video class="pip-video" id="pipVideo" muted playsinline autoplay aria-hidden="true"></video>
+      <video class="pip-video" id="pipVideo" muted playsinline aria-label="PiPプレビュー"></video>
+
+      <div class="mini-float" id="miniFloat" hidden>
+        <span class="mf-dot" aria-hidden="true"></span>
+        <span class="mf-time" id="miniTime">00:00<span class="cs">.00</span></span>
+        <button class="mf-close" id="miniClose" type="button" aria-label="ミニ表示を閉じる" title="閉じる">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
 
       <section class="addtime" aria-label="時間を追加">
         <div class="addtime-chips">
@@ -373,6 +429,9 @@
         var pipCanvas = document.getElementById('pipCanvas');
         var pipVideo = document.getElementById('pipVideo');
         var pipCtx = pipCanvas ? pipCanvas.getContext('2d') : null;
+        var miniFloat = document.getElementById('miniFloat');
+        var miniTime = document.getElementById('miniTime');
+        var miniClose = document.getElementById('miniClose');
 
         var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
         var ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
@@ -410,7 +469,9 @@
 
         function render() {
           var f = format(elapsed());
-          display.innerHTML = f.main + '<span class="cs">.' + f.cs + '</span>';
+          var html = f.main + '<span class="cs">.' + f.cs + '</span>';
+          display.innerHTML = html;
+          if (miniFloat && !miniFloat.hidden) miniTime.innerHTML = html;
         }
 
         function tick() {
@@ -429,6 +490,10 @@
           statusEl.classList.toggle('running', running);
           statusEl.classList.toggle('paused', !running && accumulated > 0);
           statusText.textContent = running ? '計測中' : (accumulated > 0 ? '一時停止中' : '停止中');
+          if (miniFloat) {
+            miniFloat.classList.toggle('running', running);
+            miniFloat.classList.toggle('paused', !running && accumulated > 0);
+          }
         }
 
         function start() {
@@ -518,14 +583,23 @@
           }
         });
 
-        /* ---------- PiP (experimental) ----------
+        /* ---------- PiP ----------
            Draw the time onto a canvas, turn it into a video stream,
            and float that video with Picture-in-Picture.
-           Works in Safari on iPad in many cases; inside the Muse
-           app webview it may be blocked — then a message is shown. */
+
+           iPad notes (Safari and Chrome on iPad both use WebKit):
+           - The video element must be visible and actually playing
+             inline before PiP is allowed, so the first tap prepares
+             a preview and the second tap floats it.
+           - webkitSetPresentationMode must be called synchronously
+             inside the tap handler; awaiting anything first makes
+             Safari drop the user gesture and reject the request.
+           - If system PiP is still refused, fall back to an in-page
+             floating mini timer and show the real error text. */
         var pipTimer = null;
         var pipMsgTimer = null;
         var pipActive = false;
+        var pipReady = false;
 
         function showPipMsg(text, sticky) {
           if (!pipMsg) return;
@@ -533,8 +607,13 @@
           pipMsg.hidden = !text;
           if (pipMsgTimer) { clearTimeout(pipMsgTimer); pipMsgTimer = null; }
           if (text && !sticky) {
-            pipMsgTimer = setTimeout(function () { pipMsg.hidden = true; pipMsg.textContent = ''; }, 6000);
+            pipMsgTimer = setTimeout(function () { pipMsg.hidden = true; pipMsg.textContent = ''; }, 8000);
           }
+        }
+
+        function errText(err) {
+          if (!err) return '不明なエラー';
+          return (err.name ? err.name : 'Error') + (err.message ? ': ' + err.message : '');
         }
 
         function drawPipCanvas() {
@@ -570,7 +649,63 @@
           pipActive = on;
           pipBtn.classList.toggle('active', on);
           pipBtn.setAttribute('aria-label', on ? 'ピクチャーインピクチャーを閉じる' : 'ピクチャーインピクチャーで浮かせる');
-          if (!on) stopPipDraw();
+          if (!on && !pipReady) stopPipDraw();
+        }
+
+        function hasWebkitPip() {
+          return !!(pipVideo && typeof pipVideo.webkitSetPresentationMode === 'function' &&
+            (typeof pipVideo.webkitSupportsPresentationMode !== 'function' ||
+             pipVideo.webkitSupportsPresentationMode('picture-in-picture')));
+        }
+        function hasStandardPip() {
+          return !!(pipVideo && typeof pipVideo.requestPictureInPicture === 'function' &&
+            document.pictureInPictureEnabled !== false);
+        }
+        function hasCapture() {
+          return !!(pipCanvas && typeof pipCanvas.captureStream === 'function');
+        }
+
+        function showMiniFloat() {
+          if (!miniFloat) return;
+          miniFloat.hidden = false;
+          render();
+          updateControls();
+        }
+        function hideMiniFloat() {
+          if (miniFloat) miniFloat.hidden = true;
+        }
+        if (miniClose) miniClose.addEventListener('click', hideMiniFloat);
+
+        function pipFallback(reason) {
+          showMiniFloat();
+          showPipMsg(reason + ' 代わりに、ページ内で浮くミニ表示を出したよ（右下）。他のアプリの上には出ないけど、このページの中ではスクロールしても見えるよ。', true);
+        }
+
+        /* Prepare the stream and start the inline preview playing.
+           Resolves true once the video is playing. */
+        function preparePip() {
+          startPipDraw();
+          if (!pipVideo.srcObject) {
+            try {
+              pipVideo.srcObject = pipCanvas.captureStream(30);
+            } catch (e) {
+              return Promise.resolve(false);
+            }
+          }
+          pipVideo.classList.add('show');
+          var playPromise;
+          try { playPromise = pipVideo.play(); } catch (e) { playPromise = null; }
+          if (!playPromise || typeof playPromise.then !== 'function') {
+            pipReady = !pipVideo.paused;
+            return Promise.resolve(pipReady);
+          }
+          return playPromise.then(function () {
+            pipReady = true;
+            return true;
+          }).catch(function () {
+            pipReady = false;
+            return false;
+          });
         }
 
         if (pipVideo) {
@@ -578,65 +713,88 @@
             setPipActive(true);
             showPipMsg('浮かんでいます。他のアプリに切り替えても表示されます。');
           });
-          pipVideo.addEventListener('leavepictureinpicture', function () { setPipActive(false); });
+          pipVideo.addEventListener('leavepictureinpicture', function () {
+            setPipActive(false);
+            pipReady = false;
+            pipVideo.classList.remove('show');
+          });
           pipVideo.addEventListener('webkitpresentationmodechanged', function () {
             var inPip = pipVideo.webkitPresentationMode === 'picture-in-picture';
-            if (inPip) { setPipActive(true); showPipMsg('浮かんでいます。他のアプリに切り替えても表示されます。'); }
-            else setPipActive(false);
+            if (inPip) {
+              setPipActive(true);
+              showPipMsg('浮かんでいます。他のアプリに切り替えても表示されます。');
+            } else {
+              setPipActive(false);
+              if (pipVideo.webkitPresentationMode === 'inline') {
+                pipReady = false;
+                pipVideo.classList.remove('show');
+                stopPipDraw();
+              }
+            }
           });
         }
         if (document.addEventListener) {
           document.addEventListener('leavepictureinpicture', function () { setPipActive(false); });
         }
 
-        async function togglePip() {
+        function onPipTap() {
           // Already floating → close it
-          try {
-            if (document.pictureInPictureElement) {
-              await document.exitPictureInPicture();
-              setPipActive(false);
-              return;
-            }
-            if (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture') {
-              pipVideo.webkitSetPresentationMode('inline');
-              setPipActive(false);
-              return;
-            }
-          } catch (e) { /* fall through to start attempt */ }
-
-          var hasStandard = !!(pipVideo && typeof pipVideo.requestPictureInPicture === 'function');
-          var hasWebkit = !!(pipVideo && typeof pipVideo.webkitSetPresentationMode === 'function');
-          if (!pipCanvas || typeof pipCanvas.captureStream !== 'function' || (!hasStandard && !hasWebkit)) {
-            showPipMsg('この環境では PiP に対応していませんでした。iPad の Safari でこのページを開くと動く場合があります。', true);
+          if (document.pictureInPictureElement) {
+            document.exitPictureInPicture().then(function () { setPipActive(false); }).catch(function () {});
             return;
           }
-          if (document.pictureInPictureEnabled === false && !hasWebkit) {
-            showPipMsg('この環境では PiP が無効になっています。iPad の Safari で開くと動く場合があります。', true);
-            return;
-          }
-
-          try {
-            startPipDraw();
-            if (!pipVideo.srcObject) {
-              pipVideo.srcObject = pipCanvas.captureStream(30);
-            }
-            pipVideo.muted = true;
-            try { pipVideo.setAttribute('playsinline', ''); } catch (e) {}
-            await pipVideo.play();
-            if (hasStandard) {
-              await pipVideo.requestPictureInPicture();
-            } else {
-              pipVideo.webkitSetPresentationMode('picture-in-picture');
-            }
-            setPipActive(true);
-          } catch (err) {
-            stopPipDraw();
+          if (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture') {
+            try { pipVideo.webkitSetPresentationMode('inline'); } catch (e) {}
             setPipActive(false);
-            showPipMsg('PiP を開始できませんでした。Muse アプリ内では制限されることがあります。iPad の Safari で開いてもう一度押してみてください。', true);
+            return;
           }
+
+          if (!hasCapture()) {
+            pipFallback('このブラウザは映像の取り込み（captureStream）に対応していなくて、システムのPiPが使えなかったよ。');
+            return;
+          }
+
+          /* --- WebKit (iPad Safari / iPad Chrome) ---
+             The presentation-mode call must happen synchronously in
+             this tap handler, so: first tap only prepares the inline
+             preview; once it is playing, the next tap floats it. */
+          if (hasWebkitPip() && !hasStandardPip()) {
+            if (!pipReady || pipVideo.paused) {
+              preparePip().then(function (ok) {
+                if (ok) {
+                  showPipMsg('プレビューを再生中。もう一度 PiP ボタンを押すと浮かぶよ。', true);
+                } else {
+                  pipFallback('プレビューの再生がブラウザに止められて、PiPを開始できなかったよ。');
+                }
+              });
+              return;
+            }
+            try {
+              pipVideo.webkitSetPresentationMode('picture-in-picture');
+            } catch (err) {
+              pipFallback('PiPを開始できなかったよ（' + errText(err) + '）。');
+            }
+            return;
+          }
+
+          if (hasStandardPip()) {
+            var attempt = pipReady && !pipVideo.paused ? Promise.resolve(true) : preparePip();
+            attempt.then(function (ok) {
+              if (!ok) throw new Error('プレビューを再生できませんでした');
+              return pipVideo.requestPictureInPicture();
+            }).then(function () {
+              setPipActive(true);
+            }).catch(function (err) {
+              setPipActive(false);
+              pipFallback('PiPを開始できなかったよ（' + errText(err) + '）。');
+            });
+            return;
+          }
+
+          pipFallback('このブラウザはPiPに対応していなかったよ。');
         }
 
-        if (pipBtn) pipBtn.addEventListener('click', togglePip);
+        if (pipBtn) pipBtn.addEventListener('click', onPipTap);
 
         mainBtn.addEventListener('click', function () { running ? stop() : start(); });
         lapBtn.addEventListener('click', lap);
