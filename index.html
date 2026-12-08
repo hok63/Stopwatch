@@ -179,8 +179,8 @@
          as an inline preview first; the second PiP tap floats it. */
       .pip-video {
         display: none;
-        width: min(320px, 84vw);
-        aspect-ratio: 16 / 9;
+        width: min(560px, 92vw);
+        aspect-ratio: 10 / 3;
         height: auto;
         margin: 18px auto 0;
         border-radius: 18px;
@@ -212,9 +212,10 @@
       .mini-float .mf-time {
         font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
         font-variant-numeric: tabular-nums;
-        font-size: 21px;
+        font-size: 24px;
         font-weight: 500;
         line-height: 1;
+        letter-spacing: -0.01em;
       }
       .mini-float .mf-time .cs { font-size: 0.6em; opacity: 0.65; }
       .mini-float .mf-close {
@@ -229,7 +230,7 @@
       @media (prefers-reduced-motion: reduce) {
         .mini-float.running .mf-dot { animation: none; }
       }
-      .pip-canvas { position: fixed; left: -9999px; top: 0; width: 640px; height: 360px; pointer-events: none; }
+      .pip-canvas { position: fixed; left: -9999px; top: 0; width: 1200px; height: 360px; pointer-events: none; }
 
       /* Add time: numbers only */
       .addtime {
@@ -388,7 +389,7 @@
         </button>
       </div>
       <p class="pip-msg" id="pipMsg" aria-live="polite" hidden></p>
-      <canvas class="pip-canvas" id="pipCanvas" width="640" height="360" aria-hidden="true"></canvas>
+      <canvas class="pip-canvas" id="pipCanvas" width="1200" height="360" aria-hidden="true"></canvas>
       <video class="pip-video" id="pipVideo" muted playsinline aria-label="PiPプレビュー"></video>
 
       <div class="mini-float" id="miniFloat" hidden>
@@ -634,19 +635,35 @@
           var W = pipCanvas.width, H = pipCanvas.height;
           pipCtx.fillStyle = dark ? '#141615' : '#f8f9f8';
           pipCtx.fillRect(0, 0, W, H);
-          // status dot
-          pipCtx.beginPath();
-          pipCtx.arc(W / 2, 62, 7, 0, Math.PI * 2);
-          pipCtx.fillStyle = running ? (dark ? '#8fb09a' : '#5a7d64') : (accumulated > 0 ? (dark ? '#c2a87a' : '#a68a5b') : (dark ? '#2a2e2b' : '#dde1dd'));
-          pipCtx.fill();
           var f = format(elapsed());
           var text = f.main + '.' + f.cs;
-          var size = text.length <= 7 ? 124 : (text.length <= 9 ? 102 : 80);
-          pipCtx.font = '500 ' + size + 'px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+          // Wide 10:3 canvas: size the type to fill the window.
+          // Start from a height-driven size, then shrink to fit width
+          // (leaving room for the status dot on the left of the time).
+          var fontFamily = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+          var size = Math.floor(H * 0.64);
+          pipCtx.font = '500 ' + size + 'px ' + fontFamily;
+          var maxTextW = W * 0.84;
+          var textW = pipCtx.measureText(text).width;
+          if (textW > maxTextW) {
+            size = Math.floor(size * (maxTextW / textW));
+            pipCtx.font = '500 ' + size + 'px ' + fontFamily;
+            textW = pipCtx.measureText(text).width;
+          }
+          var dotR = Math.max(7, Math.min(11, size * 0.045));
+          var dotGap = dotR * 2 + 22;
+          var totalW = textW + dotGap;
+          var startX = (W - totalW) / 2;
+          var cy = H / 2;
+          // status dot, inline left of the time so no vertical space is wasted
+          pipCtx.beginPath();
+          pipCtx.arc(startX + dotR, cy, dotR, 0, Math.PI * 2);
+          pipCtx.fillStyle = running ? (dark ? '#8fb09a' : '#5a7d64') : (accumulated > 0 ? (dark ? '#c2a87a' : '#a68a5b') : (dark ? '#2a2e2b' : '#dde1dd'));
+          pipCtx.fill();
           pipCtx.textAlign = 'center';
           pipCtx.textBaseline = 'middle';
           pipCtx.fillStyle = dark ? '#e6e9e6' : '#2e3330';
-          pipCtx.fillText(text, W / 2, H / 2 + 28);
+          pipCtx.fillText(text, startX + dotGap + textW / 2, cy + size * 0.02);
         }
 
         function startPipDraw() {
