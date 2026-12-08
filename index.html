@@ -30,7 +30,6 @@
         --surface: #f8f9f8;
         --ink: #2e3330;
         --ink-2: #969d97;
-        --cs: #5c645c;
         --line: #dde1dd;
         --accent: #5a7d64;
         --accent-soft: #e2eae3;
@@ -48,7 +47,6 @@
           --surface: #1c1f1d;
           --ink: #e6e9e6;
           --ink-2: #8f968f;
-          --cs: #aab3aa;
           --line: #2a2e2b;
           --accent: #8fb09a;
           --accent-soft: #232b25;
@@ -106,17 +104,16 @@
         font-weight: 500;
         text-align: center;
         line-height: 1;
-        letter-spacing: -0.03em;
+        letter-spacing: -0.02em;
         margin: clamp(20px, 4vh, 36px) 0 clamp(36px, 6vh, 56px);
-        font-size: clamp(72px, 19vw, 168px);
+        font-size: clamp(88px, 24vw, 196px);
         white-space: nowrap;
         user-select: none;
       }
-      .display .cs { font-size: 0.42em; color: var(--cs); font-weight: 400; letter-spacing: -0.01em; }
       .display.bump { animation: bump 0.3s ease; }
       @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.015); } 100% { transform: scale(1); } }
       @media (min-width: 700px) {
-        .display { font-size: clamp(110px, 16vw, 188px); }
+        .display { font-size: clamp(128px, 20vw, 220px); }
       }
 
       /* Controls: icon-only circles */
@@ -217,7 +214,6 @@
         line-height: 1;
         letter-spacing: -0.01em;
       }
-      .mini-float .mf-time .cs { font-size: 0.6em; opacity: 0.65; }
       .mini-float .mf-close {
         width: 34px; height: 34px; min-height: 34px;
         border: none; border-radius: 50%;
@@ -356,7 +352,6 @@
         letter-spacing: -0.02em;
         font-size: 36px;
       }
-      .w-time .cs { font-size: 0.55em; color: var(--cs); }
       html[data-hatch-size="medium"] .w-time,
       html[data-hatch-size="large"] .w-time { font-size: 52px; }
       html[data-hatch-size="watch"] .w-time,
@@ -368,7 +363,7 @@
     <main class="app">
       <div class="status" id="status" role="status"><span class="dot"></span><span class="sr-only" id="statusText">停止中</span></div>
 
-      <div class="display" id="display" aria-label="経過時間">00:00<span class="cs">.00</span></div>
+      <div class="display" id="display" aria-label="経過時間">00:00</div>
 
       <div class="controls">
         <button class="btn-side" id="lapBtn" type="button" disabled aria-label="ラップ" title="ラップ">
@@ -394,7 +389,7 @@
 
       <div class="mini-float" id="miniFloat" hidden>
         <span class="mf-dot" aria-hidden="true"></span>
-        <span class="mf-time" id="miniTime">00:00<span class="cs">.00</span></span>
+        <span class="mf-time" id="miniTime">00:00</span>
         <button class="mf-close" id="miniClose" type="button" aria-label="ミニ表示を閉じる" title="閉じる">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
         </button>
@@ -424,7 +419,7 @@
     </main>
 
     <section class="widget" aria-label="ストップウォッチ">
-      <div class="w-time">00:00<span class="cs">.00</span></div>
+      <div class="w-time">00:00</div>
     </section>
 
     <script>
@@ -452,7 +447,7 @@
         var running = false;
         var startStamp = 0;
         var accumulated = 0;
-        var rafId = null;
+        var tickTimer = null;
         var laps = [];
 
         function elapsed() {
@@ -461,35 +456,47 @@
 
         function pad(n) { return (n < 10 ? '0' : '') + n; }
 
+        /* Seconds only — no centiseconds. This lets the display
+           update once per second instead of every frame, which is
+           the main battery saving. */
         function format(ms) {
-          var totalCs = Math.floor(ms / 10);
-          var cs = totalCs % 100;
-          var totalSec = Math.floor(totalCs / 100);
+          var totalSec = Math.floor(ms / 1000);
           var s = totalSec % 60;
           var totalMin = Math.floor(totalSec / 60);
           var m = totalMin % 60;
           var h = Math.floor(totalMin / 60);
-          var main = h > 0
+          return h > 0
             ? h + ':' + pad(m) + ':' + pad(s)
             : pad(m) + ':' + pad(s);
-          return { main: main, cs: pad(cs) };
         }
 
         function formatPlain(ms) {
-          var f = format(ms);
-          return f.main + '.' + f.cs;
+          return format(ms);
         }
 
         function render() {
-          var f = format(elapsed());
-          var html = f.main + '<span class="cs">.' + f.cs + '</span>';
-          display.innerHTML = html;
-          if (miniFloat && !miniFloat.hidden) miniTime.innerHTML = html;
+          var text = format(elapsed());
+          if (display.textContent !== text) display.textContent = text;
+          if (miniFloat && !miniFloat.hidden && miniTime.textContent !== text) miniTime.textContent = text;
         }
 
-        function tick() {
-          render();
-          if (running) rafId = requestAnimationFrame(tick);
+        /* Schedule the next render exactly on the next second
+           boundary, then sleep until then. No rAF loop. */
+        function scheduleTick() {
+          if (!running) return;
+          var el = elapsed();
+          var delay = 1000 - (el % 1000) + 20;
+          tickTimer = setTimeout(function () {
+            render();
+            // Keep the PiP canvas in sync without its own fast loop:
+            // it is redrawn from here once per second when active.
+            if (pipTimer) drawPipCanvas();
+            scheduleTick();
+          }, delay);
+        }
+
+        function clearTick() {
+          if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
         }
 
         function updateControls() {
@@ -512,15 +519,17 @@
         function start() {
           running = true;
           startStamp = performance.now();
-          rafId = requestAnimationFrame(tick);
+          render();
+          scheduleTick();
           updateControls();
         }
 
         function stop() {
           accumulated = elapsed();
           running = false;
-          if (rafId) cancelAnimationFrame(rafId);
+          clearTick();
           render();
+          if (pipTimer) drawPipCanvas();
           updateControls();
         }
 
@@ -531,6 +540,7 @@
           lapList.innerHTML = '';
           lapsSection.hidden = true;
           render();
+          if (pipTimer) drawPipCanvas();
           updateControls();
         }
 
@@ -572,6 +582,8 @@
           if (!(ms > 0)) return;
           accumulated += ms;
           render();
+          if (pipTimer) drawPipCanvas();
+          if (running) { clearTick(); scheduleTick(); }
           updateControls();
           display.classList.remove('bump');
           void display.offsetWidth;
@@ -635,8 +647,7 @@
           var W = pipCanvas.width, H = pipCanvas.height;
           pipCtx.fillStyle = dark ? '#141615' : '#f8f9f8';
           pipCtx.fillRect(0, 0, W, H);
-          var f = format(elapsed());
-          var text = f.main + '.' + f.cs;
+          var text = format(elapsed());
           // Wide 10:3 canvas: size the type to fill the window.
           // Start from a height-driven size, then shrink to fit width
           // (leaving room for the status dot on the left of the time).
@@ -669,7 +680,12 @@
         function startPipDraw() {
           drawPipCanvas();
           if (pipTimer) return;
-          pipTimer = setInterval(drawPipCanvas, 33);
+          /* Battery saving: the canvas only needs a new frame when
+             the second changes. While running, scheduleTick() already
+             redraws it once per second; this slow 1s interval is just
+             a safety net (e.g. PiP opened while paused). It replaces
+             the old 33ms (~30fps) redraw loop. */
+          pipTimer = setInterval(drawPipCanvas, 1000);
         }
         function stopPipDraw() {
           if (pipTimer) { clearInterval(pipTimer); pipTimer = null; }
@@ -716,7 +732,9 @@
           startPipDraw();
           if (!pipVideo.srcObject) {
             try {
-              pipVideo.srcObject = pipCanvas.captureStream(30);
+              /* 1 fps is enough for a seconds-only clock and uses
+                 far less encode/battery than the old 30 fps. */
+              pipVideo.srcObject = pipCanvas.captureStream(1);
             } catch (e) {
               return Promise.resolve(false);
             }
@@ -828,6 +846,15 @@
         mainBtn.addEventListener('click', function () { running ? stop() : start(); });
         lapBtn.addEventListener('click', lap);
         resetBtn.addEventListener('click', reset);
+
+        /* Timers are throttled while the page is in the background;
+           repaint (and resync PiP) as soon as it becomes visible. */
+        document.addEventListener('visibilitychange', function () {
+          if (document.hidden) return;
+          render();
+          if (pipTimer) drawPipCanvas();
+          if (running) { clearTick(); scheduleTick(); }
+        });
 
         document.addEventListener('keydown', function (e) {
           if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
