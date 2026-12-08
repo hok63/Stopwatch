@@ -177,7 +177,7 @@
       .pip-video {
         display: none;
         width: min(560px, 92vw);
-        aspect-ratio: 10 / 3;
+        aspect-ratio: 2 / 1;
         height: auto;
         margin: 18px auto 0;
         border-radius: 18px;
@@ -226,7 +226,7 @@
       @media (prefers-reduced-motion: reduce) {
         .mini-float.running .mf-dot { animation: none; }
       }
-      .pip-canvas { position: fixed; left: -9999px; top: 0; width: 1200px; height: 360px; pointer-events: none; }
+      .pip-canvas { position: fixed; left: -9999px; top: 0; width: 1200px; height: 600px; pointer-events: none; }
 
       /* Add time: numbers only */
       .addtime {
@@ -384,7 +384,7 @@
         </button>
       </div>
       <p class="pip-msg" id="pipMsg" aria-live="polite" hidden></p>
-      <canvas class="pip-canvas" id="pipCanvas" width="1200" height="360" aria-hidden="true"></canvas>
+      <canvas class="pip-canvas" id="pipCanvas" width="1200" height="600" aria-hidden="true"></canvas>
       <video class="pip-video" id="pipVideo" muted playsinline aria-label="PiPプレビュー"></video>
 
       <div class="mini-float" id="miniFloat" hidden>
@@ -648,7 +648,7 @@
           pipCtx.fillStyle = dark ? '#141615' : '#f8f9f8';
           pipCtx.fillRect(0, 0, W, H);
           var text = format(elapsed());
-          // Wide 10:3 canvas: size the type to fill the window.
+          // Wide 2:1 canvas: size the type to fill the window.
           // Start from a height-driven size, then shrink to fit width
           // (leaving room for the status dot on the left of the time).
           var fontFamily = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
