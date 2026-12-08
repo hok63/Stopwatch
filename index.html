@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <script id="hatch-space-target">
+      (() => {
+        const params = new URLSearchParams(location.hash.slice(1));
+        const root = document.documentElement;
+        if (params.get("hatch_target") === "tv") root.dataset.hatchTarget = "tv";
+        const widget = params.get("hatch_view") === "widget";
+        root.dataset.hatchView = widget ? "widget" : "app";
+        if (widget) {
+          root.dataset.hatchWidget = params.get("hatch_widget") || "default";
+          root.dataset.hatchInstance = params.get("hatch_instance") || "";
+          const sizes = ["small", "medium", "large", "watch", "watch_round"];
+          root.dataset.hatchSize = sizes.includes(params.get("hatch_size")) ? params.get("hatch_size") : "small";
+          const style = document.createElement("style");
+          style.textContent = 'html[data-hatch-view="widget"], html[data-hatch-view="widget"] body { background: transparent; }';
+          document.head.prepend(style);
+        }
+      })();
+    </script>
+    <link rel="icon" href="data:," />
+    <title>ストップウォッチ</title>
+    <style>
+      :root {
+        --bg: #f7f7f8;
+        --surface: #ffffff;
+        --ink: #111214;
+        --ink-2: #8a919c;
+        --line: #e6e7ea;
+        --accent: #0a7d3b;
+        --accent-ink: #ffffff;
+        --danger: #d92d20;
+        --btn-bg: #eceef1;
+        --green: #15803d;
+        --amber: #b45309;
+        --red: #b91c1c;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0a0a0b;
+          --surface: #17181a;
+          --ink: #f5f5f6;
+          --ink-2: #7d8590;
+          --line: #26282c;
+          --accent: #1db954;
+          --accent-ink: #06130b;
+          --danger: #e5484d;
+          --btn-bg: #222428;
+          --green: #4ade80;
+          --amber: #fbbf24;
+          --red: #f87171;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+        padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        -webkit-tap-highlight-color: transparent;
+      }
+      button { font-family: inherit; cursor: pointer; }
+      .sr-only {
+        position: absolute; width: 1px; height: 1px;
+        overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+      }
+
+      /* ---------- App ---------- */
+      .app {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: clamp(28px, 7vh, 64px) 20px 48px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .status { height: 10px; display: flex; align-items: center; justify-content: center; }
+      .status .dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: var(--line);
+        transition: background 0.2s ease;
+      }
+      .status.running .dot { background: var(--green); animation: pulse 1.2s ease-in-out infinite; }
+      .status.paused .dot { background: var(--amber); }
+      @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+      @media (prefers-reduced-motion: reduce) {
+        .status.running .dot { animation: none; }
+        .display.bump { animation: none; }
+      }
+
+      .display {
+        font-family: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        text-align: center;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        margin: clamp(14px, 3vh, 26px) 0 clamp(26px, 5vh, 44px);
+        font-size: clamp(60px, 18vw, 156px);
+        white-space: nowrap;
+        user-select: none;
+      }
+      .display .cs { font-size: 0.5em; color: var(--ink-2); font-weight: 500; }
+      .display.bump { animation: bump 0.25s ease; }
+      @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.025); } 100% { transform: scale(1); } }
+      @media (min-width: 700px) {
+        .display { font-size: clamp(96px, 15vw, 172px); }
+      }
+
+      /* Controls: icon-only circles */
+      .controls {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+      }
+      .btn-side, .btn-main {
+        border: none;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition: transform 0.06s ease, opacity 0.15s ease, background 0.15s ease;
+      }
+      .btn-side {
+        width: 56px; height: 56px; min-height: 56px;
+        background: transparent;
+        border: 1.5px solid var(--line);
+        color: var(--ink);
+      }
+      .btn-side svg { width: 22px; height: 22px; }
+      .btn-main {
+        width: 88px; height: 88px; min-height: 88px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        box-shadow: 0 10px 28px rgb(0 0 0 / 0.14);
+      }
+      .btn-main svg { width: 34px; height: 34px; }
+      .btn-main.stop { background: var(--danger); color: #fff; }
+      .btn-side:active, .btn-main:active { transform: scale(0.94); }
+      .btn-side:focus-visible, .btn-main:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      .btn-side:disabled { opacity: 0.3; cursor: default; }
+      .btn-side:disabled:active { transform: none; }
+
+      /* PiP: pill under the main controls */
+      .pip-row { margin-top: 20px; display: flex; justify-content: center; }
+      .btn-pip {
+        display: inline-flex; align-items: center; gap: 8px;
+        height: 44px; min-height: 44px; padding: 0 18px 0 14px;
+        border-radius: 999px; border: 1.5px solid var(--line);
+        background: var(--surface); color: var(--ink);
+        font-size: 14px; font-weight: 700; letter-spacing: 0.04em;
+        transition: transform 0.06s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      }
+      .btn-pip svg { width: 22px; height: 22px; flex: none; }
+      .btn-pip:active { transform: scale(0.95); }
+      .btn-pip:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+      .btn-pip.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+      .pip-msg {
+        margin: 12px auto 0; max-width: 420px;
+        font-size: 13px; line-height: 1.6; text-align: center; color: var(--ink-2);
+      }
+      .pip-msg[hidden] { display: none; }
+      .pip-video {
+        position: fixed; left: 0; bottom: 0;
+        width: 4px; height: 4px; opacity: 0.01;
+        pointer-events: none; z-index: -1;
+      }
+      .pip-canvas { position: fixed; left: -9999px; top: 0; width: 640px; height: 360px; pointer-events: none; }
+
+      /* Add time: numbers only */
+      .addtime {
+        margin-top: clamp(36px, 7vh, 56px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        width: 100%;
+      }
+      .addtime-chips {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        max-width: 480px;
+      }
+      .chip {
+        border: none;
+        border-radius: 999px;
+        padding: 9px 16px;
+        min-height: 40px;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 15px;
+        font-weight: 600;
+        background: var(--btn-bg);
+        color: var(--ink);
+        transition: transform 0.06s ease, background 0.15s ease;
+      }
+      .chip:active { transform: scale(0.94); }
+      .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+      .addtime-custom {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        border: 1.5px solid var(--line);
+        border-radius: 999px;
+        padding: 3px 3px 3px 16px;
+        background: var(--surface);
+      }
+      .addtime-custom input {
+        width: 52px;
+        border: none;
+        background: transparent;
+        color: var(--ink);
+        font-size: 16px;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        text-align: right;
+        padding: 6px 0;
+        outline: none;
+      }
+      .addtime-custom input::placeholder { color: var(--ink-2); }
+      .addtime-custom .unit {
+        font-size: 14px;
+        color: var(--ink-2);
+        margin-right: 8px;
+      }
+      .addtime-custom button {
+        width: 38px; height: 38px; min-height: 38px;
+        border: none;
+        border-radius: 50%;
+        background: var(--ink);
+        color: var(--bg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+      .addtime-custom button svg { width: 18px; height: 18px; }
+      .addtime-custom button:active { transform: scale(0.92); }
+      .addtime-custom button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+      /* Laps: divider rows, no header */
+      .laps {
+        width: 100%;
+        max-width: 480px;
+        margin-top: clamp(32px, 6vh, 52px);
+      }
+      .laps[hidden] { display: none; }
+      .lap-list { list-style: none; margin: 0; padding: 0; }
+      .lap-row {
+        display: grid;
+        grid-template-columns: 36px 14px 1fr 1fr;
+        align-items: baseline;
+        gap: 6px;
+        padding: 12px 4px;
+        border-bottom: 1px solid var(--line);
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .lap-row:first-child { border-top: 1px solid var(--line); }
+      .lap-num { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+      .lap-dot { width: 7px; height: 7px; border-radius: 50%; align-self: center; background: transparent; }
+      .lap-row.fastest .lap-dot { background: var(--green); }
+      .lap-row.slowest .lap-dot { background: var(--red); }
+      .lap-time { font-size: clamp(17px, 4.6vw, 20px); font-weight: 600; text-align: right; }
+      .lap-total { font-size: clamp(15px, 4vw, 17px); color: var(--ink-2); text-align: right; }
+      .lap-row.fastest .lap-time { color: var(--green); }
+      .lap-row.slowest .lap-time { color: var(--red); }
+
+      /* ---------- Widget ---------- */
+      .widget { display: none; }
+      html[data-hatch-view="widget"] .app { display: none; }
+      html[data-hatch-view="widget"] .widget {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        height: 100dvh;
+        padding: 16px 12px 12px;
+        color: var(--ink);
+      }
+      .w-time {
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        text-align: center;
+        line-height: 1.1;
+        font-size: 36px;
+      }
+      .w-time .cs { font-size: 0.55em; color: var(--ink-2); }
+      html[data-hatch-size="medium"] .w-time,
+      html[data-hatch-size="large"] .w-time { font-size: 52px; }
+      html[data-hatch-size="watch"] .w-time,
+      html[data-hatch-size="watch_round"] .w-time { font-size: 30px; }
+      html[data-hatch-size="watch_round"] .widget { padding-left: 28px; padding-right: 28px; }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <div class="status" id="status" role="status"><span class="dot"></span><span class="sr-only" id="statusText">停止中</span></div>
+
+      <div class="display" id="display" aria-label="経過時間">00:00<span class="cs">.00</span></div>
+
+      <div class="controls">
+        <button class="btn-side" id="lapBtn" type="button" disabled aria-label="ラップ" title="ラップ">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+        </button>
+        <button class="btn-main" id="mainBtn" type="button" aria-label="スタート" title="スタート / ストップ">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        </button>
+        <button class="btn-side" id="resetBtn" type="button" disabled aria-label="リセット" title="リセット">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        </button>
+      </div>
+
+      <div class="pip-row">
+        <button class="btn-pip" id="pipBtn" type="button" aria-label="ピクチャーインピクチャーで浮かせる" title="ピクチャーインピクチャー">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12.5" y="11.5" width="6" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg>
+          <span>PiP</span>
+        </button>
+      </div>
+      <p class="pip-msg" id="pipMsg" aria-live="polite" hidden></p>
+      <canvas class="pip-canvas" id="pipCanvas" width="640" height="360" aria-hidden="true"></canvas>
+      <video class="pip-video" id="pipVideo" muted playsinline autoplay aria-hidden="true"></video>
+
+      <section class="addtime" aria-label="時間を追加">
+        <div class="addtime-chips">
+          <button class="chip" type="button" data-add="10000" aria-label="10秒追加">+0:10</button>
+          <button class="chip" type="button" data-add="30000" aria-label="30秒追加">+0:30</button>
+          <button class="chip" type="button" data-add="60000" aria-label="1分追加">+1:00</button>
+          <button class="chip" type="button" data-add="300000" aria-label="5分追加">+5:00</button>
+          <button class="chip" type="button" data-add="600000" aria-label="10分追加">+10:00</button>
+          <button class="chip" type="button" data-add="1800000" aria-label="30分追加">+30:00</button>
+        </div>
+        <form class="addtime-custom" id="addCustomForm">
+          <input type="number" id="addCustomInput" min="0" step="any" inputmode="decimal" placeholder="0" aria-label="追加する分数" />
+          <span class="unit">分</span>
+          <button type="submit" aria-label="追加" title="追加">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </form>
+      </section>
+
+      <section class="laps" id="lapsSection" hidden aria-label="ラップタイム">
+        <ol class="lap-list" id="lapList"></ol>
+      </section>
+    </main>
+
+    <section class="widget" aria-label="ストップウォッチ">
+      <div class="w-time">00:00<span class="cs">.00</span></div>
+    </section>
+
+    <script>
+      (function () {
+        var display = document.getElementById('display');
+        var mainBtn = document.getElementById('mainBtn');
+        var lapBtn = document.getElementById('lapBtn');
+        var resetBtn = document.getElementById('resetBtn');
+        var statusEl = document.getElementById('status');
+        var statusText = document.getElementById('statusText');
+        var lapsSection = document.getElementById('lapsSection');
+        var lapList = document.getElementById('lapList');
+        var pipBtn = document.getElementById('pipBtn');
+        var pipMsg = document.getElementById('pipMsg');
+        var pipCanvas = document.getElementById('pipCanvas');
+        var pipVideo = document.getElementById('pipVideo');
+        var pipCtx = pipCanvas ? pipCanvas.getContext('2d') : null;
+
+        var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
+        var ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+
+        var running = false;
+        var startStamp = 0;
+        var accumulated = 0;
+        var rafId = null;
+        var laps = [];
+
+        function elapsed() {
+          return running ? accumulated + (performance.now() - startStamp) : accumulated;
+        }
+
+        function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+        function format(ms) {
+          var totalCs = Math.floor(ms / 10);
+          var cs = totalCs % 100;
+          var totalSec = Math.floor(totalCs / 100);
+          var s = totalSec % 60;
+          var totalMin = Math.floor(totalSec / 60);
+          var m = totalMin % 60;
+          var h = Math.floor(totalMin / 60);
+          var main = h > 0
+            ? h + ':' + pad(m) + ':' + pad(s)
+            : pad(m) + ':' + pad(s);
+          return { main: main, cs: pad(cs) };
+        }
+
+        function formatPlain(ms) {
+          var f = format(ms);
+          return f.main + '.' + f.cs;
+        }
+
+        function render() {
+          var f = format(elapsed());
+          display.innerHTML = f.main + '<span class="cs">.' + f.cs + '</span>';
+        }
+
+        function tick() {
+          render();
+          if (running) rafId = requestAnimationFrame(tick);
+        }
+
+        function updateControls() {
+          mainBtn.innerHTML = running ? ICON_PAUSE : ICON_PLAY;
+          var label = running ? 'ストップ' : (accumulated > 0 ? '再開' : 'スタート');
+          mainBtn.setAttribute('aria-label', label);
+          mainBtn.setAttribute('title', label);
+          mainBtn.classList.toggle('stop', running);
+          lapBtn.disabled = !running;
+          resetBtn.disabled = running || (accumulated === 0 && laps.length === 0);
+          statusEl.classList.toggle('running', running);
+          statusEl.classList.toggle('paused', !running && accumulated > 0);
+          statusText.textContent = running ? '計測中' : (accumulated > 0 ? '一時停止中' : '停止中');
+        }
+
+        function start() {
+          running = true;
+          startStamp = performance.now();
+          rafId = requestAnimationFrame(tick);
+          updateControls();
+        }
+
+        function stop() {
+          accumulated = elapsed();
+          running = false;
+          if (rafId) cancelAnimationFrame(rafId);
+          render();
+          updateControls();
+        }
+
+        function reset() {
+          if (running) return;
+          accumulated = 0;
+          laps = [];
+          lapList.innerHTML = '';
+          lapsSection.hidden = true;
+          render();
+          updateControls();
+        }
+
+        function renderLaps() {
+          lapList.innerHTML = '';
+          if (laps.length === 0) { lapsSection.hidden = true; return; }
+          lapsSection.hidden = false;
+
+          var durations = laps.map(function (total, i) {
+            return total - (i > 0 ? laps[i - 1] : 0);
+          });
+          var fastest = -1, slowest = -1;
+          if (durations.length >= 2) {
+            fastest = durations.indexOf(Math.min.apply(null, durations));
+            slowest = durations.indexOf(Math.max.apply(null, durations));
+            if (fastest === slowest) slowest = -1;
+          }
+
+          for (var i = laps.length - 1; i >= 0; i--) {
+            var li = document.createElement('li');
+            li.className = 'lap-row' + (i === fastest ? ' fastest' : '') + (i === slowest ? ' slowest' : '');
+            li.innerHTML =
+              '<span class="lap-num">' + (i + 1) + '</span>' +
+              '<span class="lap-dot" aria-hidden="true"></span>' +
+              '<span class="lap-time">' + formatPlain(durations[i]) + '</span>' +
+              '<span class="lap-total">' + formatPlain(laps[i]) + '</span>';
+            lapList.appendChild(li);
+          }
+        }
+
+        function lap() {
+          if (!running) return;
+          laps.push(elapsed());
+          renderLaps();
+          updateControls();
+        }
+
+        function addTime(ms) {
+          if (!(ms > 0)) return;
+          accumulated += ms;
+          render();
+          updateControls();
+          display.classList.remove('bump');
+          void display.offsetWidth;
+          display.classList.add('bump');
+        }
+
+        var chips = document.querySelectorAll('[data-add]');
+        for (var c = 0; c < chips.length; c++) {
+          chips[c].addEventListener('click', function () {
+            addTime(parseInt(this.getAttribute('data-add'), 10));
+          });
+        }
+
+        var addForm = document.getElementById('addCustomForm');
+        var addInput = document.getElementById('addCustomInput');
+        addForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var minutes = parseFloat(addInput.value);
+          if (isFinite(minutes) && minutes > 0) {
+            addTime(Math.round(minutes * 60000));
+            addInput.value = '';
+          }
+        });
+
+        /* ---------- PiP (experimental) ----------
+           Draw the time onto a canvas, turn it into a video stream,
+           and float that video with Picture-in-Picture.
+           Works in Safari on iPad in many cases; inside the Muse
+           app webview it may be blocked — then a message is shown. */
+        var pipTimer = null;
+        var pipMsgTimer = null;
+        var pipActive = false;
+
+        function showPipMsg(text, sticky) {
+          if (!pipMsg) return;
+          pipMsg.textContent = text;
+          pipMsg.hidden = !text;
+          if (pipMsgTimer) { clearTimeout(pipMsgTimer); pipMsgTimer = null; }
+          if (text && !sticky) {
+            pipMsgTimer = setTimeout(function () { pipMsg.hidden = true; pipMsg.textContent = ''; }, 6000);
+          }
+        }
+
+        function drawPipCanvas() {
+          if (!pipCtx) return;
+          var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var W = pipCanvas.width, H = pipCanvas.height;
+          pipCtx.fillStyle = dark ? '#0a0a0b' : '#ffffff';
+          pipCtx.fillRect(0, 0, W, H);
+          // status dot
+          pipCtx.beginPath();
+          pipCtx.arc(W / 2, 62, 9, 0, Math.PI * 2);
+          pipCtx.fillStyle = running ? (dark ? '#4ade80' : '#15803d') : (accumulated > 0 ? (dark ? '#fbbf24' : '#b45309') : (dark ? '#26282c' : '#e6e7ea'));
+          pipCtx.fill();
+          var f = format(elapsed());
+          var text = f.main + '.' + f.cs;
+          var size = text.length <= 7 ? 124 : (text.length <= 9 ? 102 : 80);
+          pipCtx.font = '600 ' + size + 'px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+          pipCtx.textAlign = 'center';
+          pipCtx.textBaseline = 'middle';
+          pipCtx.fillStyle = dark ? '#f5f5f6' : '#111214';
+          pipCtx.fillText(text, W / 2, H / 2 + 28);
+        }
+
+        function startPipDraw() {
+          drawPipCanvas();
+          if (pipTimer) return;
+          pipTimer = setInterval(drawPipCanvas, 33);
+        }
+        function stopPipDraw() {
+          if (pipTimer) { clearInterval(pipTimer); pipTimer = null; }
+        }
+        function setPipActive(on) {
+          pipActive = on;
+          pipBtn.classList.toggle('active', on);
+          pipBtn.setAttribute('aria-label', on ? 'ピクチャーインピクチャーを閉じる' : 'ピクチャーインピクチャーで浮かせる');
+          if (!on) stopPipDraw();
+        }
+
+        if (pipVideo) {
+          pipVideo.addEventListener('enterpictureinpicture', function () {
+            setPipActive(true);
+            showPipMsg('浮かんでいます。他のアプリに切り替えても表示されます。');
+          });
+          pipVideo.addEventListener('leavepictureinpicture', function () { setPipActive(false); });
+          pipVideo.addEventListener('webkitpresentationmodechanged', function () {
+            var inPip = pipVideo.webkitPresentationMode === 'picture-in-picture';
+            if (inPip) { setPipActive(true); showPipMsg('浮かんでいます。他のアプリに切り替えても表示されます。'); }
+            else setPipActive(false);
+          });
+        }
+        if (document.addEventListener) {
+          document.addEventListener('leavepictureinpicture', function () { setPipActive(false); });
+        }
+
+        async function togglePip() {
+          // Already floating → close it
+          try {
+            if (document.pictureInPictureElement) {
+              await document.exitPictureInPicture();
+              setPipActive(false);
+              return;
+            }
+            if (pipVideo && pipVideo.webkitPresentationMode === 'picture-in-picture') {
+              pipVideo.webkitSetPresentationMode('inline');
+              setPipActive(false);
+              return;
+            }
+          } catch (e) { /* fall through to start attempt */ }
+
+          var hasStandard = !!(pipVideo && typeof pipVideo.requestPictureInPicture === 'function');
+          var hasWebkit = !!(pipVideo && typeof pipVideo.webkitSetPresentationMode === 'function');
+          if (!pipCanvas || typeof pipCanvas.captureStream !== 'function' || (!hasStandard && !hasWebkit)) {
+            showPipMsg('この環境では PiP に対応していませんでした。iPad の Safari でこのページを開くと動く場合があります。', true);
+            return;
+          }
+          if (document.pictureInPictureEnabled === false && !hasWebkit) {
+            showPipMsg('この環境では PiP が無効になっています。iPad の Safari で開くと動く場合があります。', true);
+            return;
+          }
+
+          try {
+            startPipDraw();
+            if (!pipVideo.srcObject) {
+              pipVideo.srcObject = pipCanvas.captureStream(30);
+            }
+            pipVideo.muted = true;
+            try { pipVideo.setAttribute('playsinline', ''); } catch (e) {}
+            await pipVideo.play();
+            if (hasStandard) {
+              await pipVideo.requestPictureInPicture();
+            } else {
+              pipVideo.webkitSetPresentationMode('picture-in-picture');
+            }
+            setPipActive(true);
+          } catch (err) {
+            stopPipDraw();
+            setPipActive(false);
+            showPipMsg('PiP を開始できませんでした。Muse アプリ内では制限されることがあります。iPad の Safari で開いてもう一度押してみてください。', true);
+          }
+        }
+
+        if (pipBtn) pipBtn.addEventListener('click', togglePip);
+
+        mainBtn.addEventListener('click', function () { running ? stop() : start(); });
+        lapBtn.addEventListener('click', lap);
+        resetBtn.addEventListener('click', reset);
+
+        document.addEventListener('keydown', function (e) {
+          if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+          var tag = (e.target && e.target.tagName) || '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+          if (e.code === 'Space') { e.preventDefault(); running ? stop() : start(); }
+          else if (e.key === 'l' || e.key === 'L') lap();
+          else if (e.key === 'r' || e.key === 'R') reset();
+        });
+
+        render();
+        updateControls();
+      })();
+    </script>
+  </body>
+</html>
